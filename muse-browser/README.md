@@ -1,0 +1,75 @@
+# muse-browser — a small container that Muse SSHes into to browse the web
+
+Why: Muse's cloud browser gets blocked by Amazon, Waveshare, AliExpress, etc.
+A browser running on the home server goes out over the home internet connection,
+so sites see a normal residential IP — same reason Safari on the Mac works.
+
+This is an unofficial community project, not affiliated with Meta or Muse.
+
+## What's in it
+
+- Debian slim + OpenSSH server, key-only auth (no passwords, no root login)
+- Playwright + headless Chromium, with a `browse` helper:
+  - `browse text <url>` — print the page's visible text after JS runs
+  - `browse html <url>` — print the rendered HTML
+  - `browse shot <url> [file]` — save a full-page screenshot to /home/browser/data
+- No volume mounts except `./data` (screenshots/downloads). Nothing else on
+  the array is visible to the container. The browser starts with no logins
+  or cookies — sign-ins would be a separate step if a site ever needs one.
+
+## The SSH key is not in the image
+
+No public key is baked in. Pass yours at runtime with `SSH_PUBLIC_KEY`
+and the entrypoint installs it on start:
+
+```
+-e SSH_PUBLIC_KEY="ssh-ed25519 AAAA... you@example"
+```
+
+## Install on Unraid
+
+### Option A — Community Applications template
+
+`muse-browser.xml` in this folder is the Unraid template. It pulls
+`theshulk/muse-browser` from Docker Hub, maps SSH to host port 2222, mounts
+`/home/browser/data` to `/mnt/user/appdata/muse-browser/data`, and asks for
+your `SSH_PUBLIC_KEY` when you install it.
+
+### Option B — build it yourself
+
+```
+docker build -t muse-browser .
+docker run -d --name muse-browser --restart unless-stopped \
+  --shm-size=1g -p 2222:22 \
+  -e SSH_PUBLIC_KEY="ssh-ed25519 AAAA... you@example" \
+  -v /mnt/user/appdata/muse-browser/data:/home/browser/data \
+  muse-browser
+```
+
+The build downloads Playwright's Chromium (~200MB) once, so give it a few minutes.
+
+To publish the image for the template (Option A), tag and push it:
+
+```
+docker tag muse-browser theshulk/muse-browser:latest
+docker push theshulk/muse-browser:latest
+```
+
+## After it starts
+
+Connect over SSH (from the tailnet, the LAN, or wherever the port is reachable):
+
+```
+ssh -p 2222 browser@<server-ip>
+```
+
+SSH is key-only and the port should only ever be on the LAN / tailnet —
+nothing is exposed to the internet unless you port-forward on the router (don't).
+
+## Useful commands
+
+```
+docker logs muse-browser     # check it started cleanly
+docker stop muse-browser && docker rm muse-browser   # remove it
+docker exec -it muse-browser bash   # shell inside (as root)
+```

@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>muse-browser</Name>
+  <Repository>theshulk/muse-browser</Repository>
+  <Registry>https://hub.docker.com/repository/docker/theshulk/muse-browser/general</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/THESHULK/unraid-templates</Support>
+  <Project>https://github.com/THESHULK/unraid-templates/tree/main/muse-browser</Project>
+  <Overview>Headless Chromium on your home connection that Muse SSHes into to browse the web.&#xD;
+&#xD;
+Muse's cloud browser gets blocked by Amazon, Waveshare, AliExpress and others. A browser running on your own server goes out over your home internet connection, so sites see a normal residential IP.&#xD;
+&#xD;
+SSH only, key-only auth — paste your public key when installing. No web UI.&#xD;
+&#xD;
+Source and docs: https://github.com/THESHULK/unraid-templates/tree/main/muse-browser</Overview>
+  <Category>Tools:</Category>
+  <WebUI/>
+  <TemplateURL/>
+  <Icon/>
+  <ExtraParams>--shm-size=1g</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="SSH Port" Target="22" Default="2222" Mode="tcp" Description="Host port for SSH access" Type="Port" Display="always" Required="true" Mask="false">2222</Config>
+  <Config Name="Data Path" Target="/home/browser/data" Default="" Mode="rw" Description="Screenshots and downloads" Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/muse-browser/data</Config>
+  <Config Name="SSH Public Key" Target="SSH_PUBLIC_KEY" Default="" Mode="" Description="Your SSH public key (ssh-ed25519 AAAA...). Key-only auth; no password login." Type="Variable" Display="always" Required="true" Mask="false"/>
+</Container>
