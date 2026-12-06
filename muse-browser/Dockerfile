@@ -2,8 +2,10 @@ FROM debian:bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 
 # SSH server, Python, curl. Playwright for real browser automation.
+# libatomic1 is required by Playwright's bundled Node.js binary — without it
+# the `playwright` CLI itself fails to start (libatomic.so.1 not found).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      openssh-server python3 python3-pip curl ca-certificates \
+      openssh-server python3 python3-pip curl ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --break-system-packages playwright \
