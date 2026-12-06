@@ -16,13 +16,28 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+# Stealth evasions so bot-sensitive sites (notably Amazon) don't flag the
+# headless browser. Optional: browse still works without it, just with a
+# higher chance of being blocked. Installed via `pip install playwright-stealth`.
+try:
+    from playwright_stealth import Stealth
+    _STEALTH = Stealth()
+except ImportError:
+    _STEALTH = None
+
+# A current desktop Chrome UA; the Playwright default can itself be a tell.
+_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 DATA = Path("/home/browser/data")
 DATA.mkdir(parents=True, exist_ok=True)
 
 
 def _open(p, url, wait, timeout):
-    b = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
-    page = b.new_page(viewport={"width": 1280, "height": 900})
+    b = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"])
+    ctx = b.new_context(viewport={"width": 1280, "height": 900}, user_agent=_UA)
+    if _STEALTH is not None:
+        _STEALTH.apply_stealth_sync(ctx)
+    page = ctx.new_page()
     page.goto(url, wait_until="domcontentloaded", timeout=timeout)
     try:
         page.wait_for_load_state("networkidle", timeout=10000)

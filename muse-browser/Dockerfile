@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       openssh-server python3 python3-pip curl ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --break-system-packages playwright \
+RUN pip install --break-system-packages playwright playwright-stealth \
     && playwright install-deps chromium
 
 # Non-root user that SSH connects as. No password, key only.
