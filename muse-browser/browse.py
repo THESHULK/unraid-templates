@@ -9,9 +9,14 @@ Commands:
   browse shot <url> [outfile] [--wait css] [--width 1280] [--height 900] [--profile name]
       Save a full-page screenshot (default: /home/browser/data/shot-<ts>.png)
       and print its path.
+  browse debug <url> [--profile name] [--port 9222]
+      Open the page in a persistent profile with a localhost-only CDP port
+      so a human can log in / complete verification from their own browser
+      (chrome://inspect) over an SSH port forward. Press Ctrl+C to close;
+      cookies and storage are saved into the profile.
 
 Use --profile <name> to persist cookies and browser storage across runs under
-/home/browser/data/profiles/<name>.
+/home/browser/data/profiles/<name>. `debug` defaults to profile "main".
 """
 import argparse
 import re
@@ -111,6 +116,52 @@ def cmd_shot(args):
             handle.close()
 
 
+def cmd_debug(args):
+    """Human-in-the-loop login: open the URL in a persistent profile with a
+    localhost-only CDP port. The human forwards the port over SSH and drives
+    the browser from their own Chrome (chrome://inspect) to log in or pass
+    verification; the session is saved into the profile for later headless
+    `browse ... --profile <name>` calls. No new ports are exposed on the
+    host/LAN — CDP binds to 127.0.0.1 inside the container only."""
+    port = args.port
+    profile = args.profile or "main"
+    pdir = _profile_dir(profile)
+    print(f"Debug browser — profile {profile!r} ({pdir})")
+    print(f"  CDP endpoint inside the container: http://127.0.0.1:{port}")
+    print("  From your own machine, forward the port over SSH:")
+    print(f"    ssh -p 2222 -L {port}:127.0.0.1:{port} browser@<server-ip>")
+    print("  Then open chrome://inspect in your local Chrome (or visit")
+    print(f"  http://127.0.0.1:{port}) and connect to the page.")
+    print("  Log in / complete verification there. Press Ctrl+C here to")
+    print("  close the browser — cookies and storage stay in the profile.")
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(pdir),
+            args=_LAUNCH_ARGS + [
+                f"--remote-debugging-port={port}",
+                "--remote-debugging-address=127.0.0.1",
+            ],
+            viewport={"width": 1280, "height": 900},
+            user_agent=_UA,
+            headless=True,
+        )
+        if _STEALTH is not None:
+            _STEALTH.apply_stealth_sync(ctx)
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        try:
+            page.goto(args.url, wait_until="domcontentloaded", timeout=args.timeout)
+        except Exception as e:
+            print(f"Note: initial navigation reported: {e}")
+        print(f"Browser open at {args.url}. Press Ctrl+C to close.")
+        try:
+            while ctx.browser.is_connected():
+                time.sleep(1)
+        except KeyboardInterrupt:
+            print("\nClosing debug browser...")
+        finally:
+            ctx.close()
+
+
 def main():
     ap = argparse.ArgumentParser(prog="browse")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -128,8 +179,13 @@ def main():
     s.add_argument("--height", type=int, default=900)
     s.add_argument("--timeout", type=int, default=30000)
     s.add_argument("--profile", default=None, help="Persistent profile name under /home/browser/data/profiles/")
+    s = sub.add_parser("debug")
+    s.add_argument("url")
+    s.add_argument("--profile", default="main", help="Persistent profile name under /home/browser/data/profiles/ (default: main)")
+    s.add_argument("--port", type=int, default=9222, help="Localhost-only CDP port for chrome://inspect (default: 9222)")
+    s.add_argument("--timeout", type=int, default=30000)
     args = ap.parse_args()
-    {"text": cmd_text, "html": cmd_html, "shot": cmd_shot}[args.cmd](args)
+    {"text": cmd_text, "html": cmd_html, "shot": cmd_shot, "debug": cmd_debug}[args.cmd](args)
 
 
 if __name__ == "__main__":

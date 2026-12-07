@@ -13,6 +13,7 @@ This is an unofficial community project, not affiliated with Meta or Muse.
   - `browse text <url> [--profile <name>]` — print the page's visible text after JS runs
   - `browse html <url> [--profile <name>]` — print the rendered HTML
   - `browse shot <url> [file] [--profile <name>]` — save a full-page screenshot to /home/browser/data
+  - `browse debug <url> [--profile <name>] [--port 9222]` — open the page in a persistent profile with a localhost-only CDP port, so a human can log in / complete verification from their own browser (see below)
 - No volume mounts except `./data` (screenshots/downloads/profiles). Nothing else on
   the array is visible to the container. By default each command runs in a fresh,
   ephemeral browser context; pass `--profile <name>` to persist cookies and browser
@@ -70,6 +71,31 @@ ssh -p 2222 browser@<server-ip>
 
 SSH is key-only and the port should only ever be on the LAN / tailnet —
 nothing is exposed to the internet unless you port-forward on the router (don't).
+
+## Logging in to a site (human-in-the-loop)
+
+Headless fetches can't complete a login, 2FA prompt, or human verification.
+Use `browse debug` to do that step by hand once, then reuse the saved session:
+
+1. Start the debug session (it stays open until Ctrl+C):
+   ```
+   ssh -p 2222 browser@<server-ip> "browse debug https://www.amazon.com --profile main"
+   ```
+   (Or SSH in first, then run `browse debug https://www.amazon.com --profile main`.)
+2. In a second terminal on your machine, forward the CDP port over SSH:
+   ```
+   ssh -p 2222 -L 9222:127.0.0.1:9222 browser@<server-ip>
+   ```
+3. Open `chrome://inspect` in your local Chrome and connect to the page.
+   Log in / complete verification there, then press Ctrl+C in the first
+   terminal. Cookies and storage are saved into the profile.
+4. Later headless calls reuse the session:
+   ```
+   ssh -p 2222 browser@<server-ip> "browse text https://www.amazon.com --profile main"
+   ```
+
+CDP binds to 127.0.0.1 inside the container only — no new ports are exposed
+on the host or LAN. The debug session defaults to profile "main".
 
 ## Useful commands
 

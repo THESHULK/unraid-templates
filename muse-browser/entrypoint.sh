@@ -3,6 +3,12 @@
 # (never baked into the image), then run sshd in the foreground. Key-only auth, no root login.
 set -e
 
+# The data volume is mounted from the host and arrives root-owned; make it
+# writable by the browser user so screenshots and profiles can be saved.
+# (The Dockerfile's build-time chown doesn't survive the volume mount.)
+mkdir -p /home/browser/data
+chown browser:browser /home/browser/data
+
 mkdir -p /home/browser/.ssh
 AUTH_KEYS="/home/browser/.ssh/authorized_keys"
 TMP_KEYS="$(mktemp)"
