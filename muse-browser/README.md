@@ -10,12 +10,13 @@ This is an unofficial community project, not affiliated with Meta or Muse.
 
 - Debian slim + OpenSSH server, key-only auth (no passwords, no root login)
 - Playwright + headless Chromium, with a `browse` helper:
-  - `browse text <url>` — print the page's visible text after JS runs
-  - `browse html <url>` — print the rendered HTML
-  - `browse shot <url> [file]` — save a full-page screenshot to /home/browser/data
-- No volume mounts except `./data` (screenshots/downloads). Nothing else on
-  the array is visible to the container. The browser starts with no logins
-  or cookies — sign-ins would be a separate step if a site ever needs one.
+  - `browse text <url> [--profile <name>]` — print the page's visible text after JS runs
+  - `browse html <url> [--profile <name>]` — print the rendered HTML
+  - `browse shot <url> [file] [--profile <name>]` — save a full-page screenshot to /home/browser/data
+- No volume mounts except `./data` (screenshots/downloads/profiles). Nothing else on
+  the array is visible to the container. By default each command runs in a fresh,
+  ephemeral browser context; pass `--profile <name>` to persist cookies and browser
+  storage under `/home/browser/data/profiles/<name>`.
 
 ## The SSH key is not in the image
 
@@ -25,6 +26,10 @@ and the entrypoint installs it on start:
 ```
 -e SSH_PUBLIC_KEY="ssh-ed25519 AAAA... you@example"
 ```
+
+To authorize multiple clients (e.g., Muse plus a laptop or local agent), you can:
+- Separate keys in `SSH_PUBLIC_KEY` with newlines or `|` (handy for Unraid's single-line UI field), **or**
+- Place additional public keys (one per line) in `/mnt/user/appdata/muse-browser/data/authorized_keys` (mounted as `/home/browser/data/authorized_keys`).
 
 ## Install on Unraid
 
