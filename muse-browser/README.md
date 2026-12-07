@@ -77,18 +77,18 @@ nothing is exposed to the internet unless you port-forward on the router (don't)
 Headless fetches can't complete a login, 2FA prompt, or human verification.
 Use `browse debug` to do that step by hand once, then reuse the saved session:
 
-1. Start the debug session (it stays open until Ctrl+C):
+1. Start the debug session and forward the CDP port in one command (it stays
+   open until Ctrl+C):
    ```
-   ssh -p 2222 browser@<server-ip> "browse debug https://www.amazon.com --profile main"
+   ssh -t -p 2222 -L 9222:127.0.0.1:9222 browser@<server-ip> "browse debug https://www.amazon.com --profile main"
    ```
-   (Or SSH in first, then run `browse debug https://www.amazon.com --profile main`.)
-2. In a second terminal on your machine, forward the CDP port over SSH:
-   ```
-   ssh -p 2222 -L 9222:127.0.0.1:9222 browser@<server-ip>
-   ```
-3. Open `chrome://inspect` in your local Chrome and connect to the page.
-   Log in / complete verification there, then press Ctrl+C in the first
-   terminal. Cookies and storage are saved into the profile.
+   Keep `-t`: it gives the session a terminal, so Ctrl+C reaches `browse` and
+   the instructions print as they happen. (Without `-t`, `browse debug` still
+   shuts down when the SSH session closes.)
+2. Open `chrome://inspect` in your local Chrome and connect to the page.
+   Log in / complete verification there.
+3. Press Ctrl+C in the SSH terminal. Cookies and storage are saved into the
+   profile, and the browser exits so the profile is free for the next run.
 4. Later headless calls reuse the session:
    ```
    ssh -p 2222 browser@<server-ip> "browse text https://www.amazon.com --profile main"
