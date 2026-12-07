@@ -28,5 +28,5 @@ Source and docs: https://github.com/THESHULK/unraid-templates/tree/main/muse-bro
   <Requires/>
   <Config Name="SSH Port" Target="22" Default="2222" Mode="tcp" Description="Host port for SSH access" Type="Port" Display="always" Required="true" Mask="false">2222</Config>
   <Config Name="Data Path" Target="/home/browser/data" Default="" Mode="rw" Description="Screenshots and downloads" Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/muse-browser/data</Config>
-  <Config Name="SSH Public Key" Target="SSH_PUBLIC_KEY" Default="" Mode="" Description="Your SSH public key (ssh-ed25519 AAAA...). Key-only auth; no password login." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="SSH Public Key" Target="SSH_PUBLIC_KEY" Default="" Mode="" Description="Your SSH public key(s) (ssh-ed25519 AAAA...). Separate multiple keys with '|' or add them to /home/browser/data/authorized_keys. Key-only auth; no password login." Type="Variable" Display="always" Required="true" Mask="false"/>
 </Container>
