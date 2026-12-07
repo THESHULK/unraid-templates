@@ -14,11 +14,17 @@ Commands:
       so a human can log in / complete verification from their own browser
       (chrome://inspect) over an SSH port forward. Press Ctrl+C to close;
       cookies and storage are saved into the profile.
+  browse run <url> --steps <file|-|json> [--wait css] [--timeout 30000] [--profile name]
+      Open the page, then run a JSON list of steps (click, fill, press,
+      select, wait_for_selector, wait, goto, text, html, shot). `-` reads the
+      steps from stdin. If no step prints output, the page text is printed
+      at the end. See README for the step format.
 
 Use --profile <name> to persist cookies and browser storage across runs under
 /home/browser/data/profiles/<name>. `debug` defaults to profile "main".
 """
 import argparse
+import json
 import os
 import re
 import select
@@ -203,6 +209,163 @@ def _is_pipe_or_socket(stream):
     return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
 
 
+# Allowlisted actions for `browse run`: name -> (required fields, optional fields).
+_STEP_FIELDS = {
+    "goto": (("url",), ("timeout",)),
+    "click": (("selector",), ("timeout",)),
+    "fill": (("selector", "value"), ("timeout",)),
+    "press": (("key",), ("selector", "timeout")),
+    "select": (("selector", "value"), ("timeout",)),
+    "wait_for_selector": (("selector",), ("state", "timeout")),
+    "wait": (("ms",), ()),
+    "text": ((), ("selector",)),
+    "html": ((), ("selector",)),
+    "shot": ((), ("path", "selector", "full_page")),
+}
+_OUTPUT_ACTIONS = ("text", "html", "shot")
+_WAIT_STATES = ("attached", "detached", "visible", "hidden")
+
+
+class StepError(ValueError):
+    pass
+
+
+def _load_steps(spec):
+    """Read steps from a file path, `-` (stdin), or an inline JSON array."""
+    if spec == "-":
+        raw = sys.stdin.read()
+    elif spec.lstrip().startswith("["):
+        raw = spec
+    else:
+        try:
+            raw = Path(spec).read_text()
+        except OSError as e:
+            raise StepError(f"Cannot read steps file {spec!r}: {e}")
+    try:
+        steps = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise StepError(f"Steps are not valid JSON: {e}")
+    return _validate_steps(steps)
+
+
+def _validate_steps(steps):
+    if not isinstance(steps, list) or not steps:
+        raise StepError("Steps must be a non-empty JSON array of objects")
+    for i, step in enumerate(steps, 1):
+        if not isinstance(step, dict):
+            raise StepError(f"Step {i}: expected an object, got {type(step).__name__}")
+        action = step.get("action")
+        if action not in _STEP_FIELDS:
+            raise StepError(f"Step {i}: unknown action {action!r}; allowed: {', '.join(_STEP_FIELDS)}")
+        required, optional = _STEP_FIELDS[action]
+        missing = [f for f in required if f not in step]
+        if missing:
+            raise StepError(f"Step {i} ({action}): missing {', '.join(missing)}")
+        extra = set(step) - {"action", *required, *optional}
+        if extra:
+            raise StepError(f"Step {i} ({action}): unexpected field(s) {', '.join(sorted(extra))}")
+        for f in ("url", "selector", "key", "path"):
+            if f in step and not (isinstance(step[f], str) and step[f]):
+                raise StepError(f"Step {i} ({action}): {f} must be a non-empty string")
+        if action == "fill" and not isinstance(step["value"], str):
+            raise StepError(f"Step {i} (fill): value must be a string")
+        if action == "select":
+            v = step["value"]
+            if not (isinstance(v, str) or (isinstance(v, list) and v and all(isinstance(x, str) for x in v))):
+                raise StepError(f"Step {i} (select): value must be a string or a list of strings")
+        for f in ("ms", "timeout"):
+            if f in step and (isinstance(step[f], bool) or not isinstance(step[f], int) or step[f] < 0):
+                raise StepError(f"Step {i} ({action}): {f} must be a non-negative integer (milliseconds)")
+        if action == "wait" and step["ms"] > 60000:
+            raise StepError(f"Step {i} (wait): ms is capped at 60000")
+        if "state" in step and step["state"] not in _WAIT_STATES:
+            raise StepError(f"Step {i} ({action}): state must be one of {', '.join(_WAIT_STATES)}")
+        if "full_page" in step and not isinstance(step["full_page"], bool):
+            raise StepError(f"Step {i} (shot): full_page must be true or false")
+    return steps
+
+
+def _run_step(page, step, default_timeout):
+    """Run one validated step. Returns text to print, or None."""
+    action = step["action"]
+    timeout = step.get("timeout", default_timeout)
+    if action == "goto":
+        page.goto(step["url"], wait_until="domcontentloaded", timeout=timeout)
+        try:
+            page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
+    elif action == "click":
+        page.locator(step["selector"]).first.click(timeout=timeout)
+    elif action == "fill":
+        page.locator(step["selector"]).first.fill(step["value"], timeout=timeout)
+    elif action == "press":
+        if "selector" in step:
+            page.locator(step["selector"]).first.press(step["key"], timeout=timeout)
+        else:
+            page.keyboard.press(step["key"])
+    elif action == "select":
+        page.locator(step["selector"]).first.select_option(step["value"], timeout=timeout)
+    elif action == "wait_for_selector":
+        page.wait_for_selector(step["selector"], state=step.get("state", "visible"), timeout=timeout)
+    elif action == "wait":
+        page.wait_for_timeout(step["ms"])
+    elif action == "text":
+        return page.locator(step.get("selector", "body")).first.inner_text()
+    elif action == "html":
+        if "selector" in step:
+            return page.locator(step["selector"]).first.evaluate("el => el.outerHTML")
+        return page.content()
+    elif action == "shot":
+        out = Path(step["path"]) if "path" in step else DATA / f"shot-{int(time.time() * 1000)}.png"
+        if "selector" in step:
+            page.locator(step["selector"]).first.screenshot(path=str(out), timeout=default_timeout)
+        else:
+            page.screenshot(path=str(out), full_page=step.get("full_page", True))
+        return str(out)
+    return None
+
+
+def cmd_run(args):
+    """Open the URL, run an allowlisted list of steps, print the outputs.
+
+    Several output steps are separated by `--- step N: <action> ---` lines.
+    On failure the error goes to stderr with a screenshot of the page at that
+    point, and the exit status is 1."""
+    try:
+        steps = _load_steps(args.steps)
+    except StepError as e:
+        print(f"browse run: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    outputs = [i for i, s in enumerate(steps, 1) if s["action"] in _OUTPUT_ACTIONS]
+    labelled = len(outputs) > 1
+    with sync_playwright() as p:
+        handle, page = _open(p, args.url, args.wait, args.timeout, args.profile)
+        try:
+            for i, step in enumerate(steps, 1):
+                try:
+                    result = _run_step(page, step, args.timeout)
+                except Exception as e:
+                    err_shot = DATA / f"run-error-{int(time.time() * 1000)}.png"
+                    try:
+                        page.screenshot(path=str(err_shot), full_page=True)
+                        where = f" (page screenshot: {err_shot})"
+                    except Exception:
+                        where = ""
+                    msg = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+                    print(f"browse run: step {i} ({step['action']}) failed: {msg}{where}", file=sys.stderr)
+                    sys.exit(1)
+                if result is not None:
+                    if labelled:
+                        print(f"--- step {i}: {step['action']} ---")
+                    print(result)
+            if not outputs:
+                print(page.locator("body").inner_text())
+        finally:
+            handle.close()
+
+
 def main():
     ap = argparse.ArgumentParser(prog="browse")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -225,8 +388,14 @@ def main():
     s.add_argument("--profile", default="main", help="Persistent profile name under /home/browser/data/profiles/ (default: main)")
     s.add_argument("--port", type=int, default=9222, help="Localhost-only CDP port for chrome://inspect (default: 9222)")
     s.add_argument("--timeout", type=int, default=30000)
+    s = sub.add_parser("run")
+    s.add_argument("url")
+    s.add_argument("--steps", required=True, help="JSON array of steps: a file path, '-' for stdin, or inline JSON")
+    s.add_argument("--wait", default=None)
+    s.add_argument("--timeout", type=int, default=30000, help="Navigation and per-step timeout in ms (default: 30000)")
+    s.add_argument("--profile", default=None, help="Persistent profile name under /home/browser/data/profiles/")
     args = ap.parse_args()
-    {"text": cmd_text, "html": cmd_html, "shot": cmd_shot, "debug": cmd_debug}[args.cmd](args)
+    {"text": cmd_text, "html": cmd_html, "shot": cmd_shot, "debug": cmd_debug, "run": cmd_run}[args.cmd](args)
 
 
 if __name__ == "__main__":
