@@ -14,6 +14,7 @@ This is an unofficial community project, not affiliated with Meta or Muse.
   - `browse html <url> [--profile <name>]` — print the rendered HTML
   - `browse shot <url> [file] [--profile <name>]` — save a full-page screenshot to /home/browser/data
   - `browse debug <url> [--profile <name>] [--port 9222]` — open the page in a persistent profile with a localhost-only CDP port, so a human can log in / complete verification from their own browser (see below)
+  - `browse run <url> --steps <file|-|json> [--profile <name>]` — open the page, run a short list of clicks / form fills / waits, and print text, HTML or screenshots along the way (see below)
 - No volume mounts except `./data` (screenshots/downloads/profiles). Nothing else on
   the array is visible to the container. By default each command runs in a fresh,
   ephemeral browser context; pass `--profile <name>` to persist cookies and browser
@@ -96,6 +97,50 @@ Use `browse debug` to do that step by hand once, then reuse the saved session:
 
 CDP binds to 127.0.0.1 inside the container only — no new ports are exposed
 on the host or LAN. The debug session defaults to profile "main".
+
+## Multi-step pages (`browse run`)
+
+For pages that need a few clicks before the content shows up (tabs,
+accordions, search boxes, "next page" links), `browse run` opens the URL and
+runs a JSON list of steps in the same browser session:
+
+```
+ssh -p 2222 browser@<server-ip> 'browse run https://example.com/search --steps -' <<'JSON'
+[
+  {"action": "fill", "selector": "input[name=q]", "value": "usb-c hub"},
+  {"action": "press", "selector": "input[name=q]", "key": "Enter"},
+  {"action": "wait_for_selector", "selector": ".results"},
+  {"action": "text", "selector": ".results"}
+]
+JSON
+```
+
+`--steps` takes a file path (for example one saved under `/home/browser/data`),
+`-` to read the steps from stdin as above, or the JSON array inline. Add
+`--profile <name>` to run with a logged-in session.
+
+| Action | Fields | What it does |
+|---|---|---|
+| `goto` | `url` | Navigate to another URL |
+| `click` | `selector` | Click the first element matching the CSS selector |
+| `fill` | `selector`, `value` | Type into an input (replaces its contents) |
+| `press` | `key`, optional `selector` | Press a key such as `Enter` or `PageDown`, on the element or the page |
+| `select` | `selector`, `value` | Choose a `<select>` option (string or list of strings) |
+| `wait_for_selector` | `selector`, optional `state` | Wait until the element is `visible` (default), `hidden`, `attached` or `detached` |
+| `wait` | `ms` | Pause, up to 60000 ms |
+| `text` | optional `selector` | Print visible text (whole page by default) |
+| `html` | optional `selector` | Print HTML (whole page, or the element's outer HTML) |
+| `shot` | optional `path`, `selector`, `full_page` | Save a screenshot (default under `/home/browser/data`) and print its path |
+
+Every step except `wait`, `text`, `html` and `shot` also accepts `timeout` in ms
+(default: `--timeout`, 30000). Only these actions are accepted: the steps
+cannot run JavaScript, and unknown actions or fields are rejected before the
+browser starts (exit status 2).
+
+Output: if one step prints, its output is printed as-is. If several do, each
+block starts with a `--- step N: <action> ---` line. If no step prints, the
+page text is printed at the end. If a step fails, the error goes to stderr
+with the path of a screenshot taken at that point, and the exit status is 1.
 
 ## Useful commands
 
