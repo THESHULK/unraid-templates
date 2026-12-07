@@ -19,7 +19,7 @@ Source and docs: https://github.com/THESHULK/unraid-templates/tree/main/muse-bro
   <Category>Tools:</Category>
   <WebUI/>
   <TemplateURL>https://raw.githubusercontent.com/THESHULK/unraid-templates/main/muse-browser/muse-browser.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/THESHULK/unraid-templates/main/muse-browser/icon.svg</Icon>
+  <Icon>https://raw.githubusercontent.com/THESHULK/unraid-templates/main/muse-browser/icon.png</Icon>
   <ExtraParams>--shm-size=1g</ExtraParams>
   <PostArgs/>
   <CPUset/>
