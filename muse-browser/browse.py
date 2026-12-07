@@ -19,7 +19,12 @@ Use --profile <name> to persist cookies and browser storage across runs under
 /home/browser/data/profiles/<name>. `debug` defaults to profile "main".
 """
 import argparse
+import os
 import re
+import select
+import signal
+import stat
+import sys
 import time
 from pathlib import Path
 
@@ -41,6 +46,10 @@ _PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 DATA = Path("/home/browser/data")
 DATA.mkdir(parents=True, exist_ok=True)
+
+# Over `ssh host "browse ..."` (no -t) stdout is a pipe, and Python would
+# block-buffer it, so `browse debug` instructions only showed up after exit.
+sys.stdout.reconfigure(line_buffering=True)
 
 
 def _profile_dir(name):
@@ -128,8 +137,8 @@ def cmd_debug(args):
     pdir = _profile_dir(profile)
     print(f"Debug browser — profile {profile!r} ({pdir})")
     print(f"  CDP endpoint inside the container: http://127.0.0.1:{port}")
-    print("  From your own machine, forward the port over SSH:")
-    print(f"    ssh -p 2222 -L {port}:127.0.0.1:{port} browser@<server-ip>")
+    print("  Forward the port from your own machine (one command, -t so Ctrl+C reaches this):")
+    print(f"    ssh -t -p 2222 -L {port}:127.0.0.1:{port} browser@<server-ip> \"browse debug <url> --profile {profile}\"")
     print("  Then open chrome://inspect in your local Chrome (or visit")
     print(f"  http://127.0.0.1:{port}) and connect to the page.")
     print("  Log in / complete verification there. Press Ctrl+C here to")
@@ -153,13 +162,45 @@ def cmd_debug(args):
         except Exception as e:
             print(f"Note: initial navigation reported: {e}")
         print(f"Browser open at {args.url}. Press Ctrl+C to close.")
+
+        # Without -t, Ctrl+C on the client only kills the local ssh: no SIGINT
+        # or SIGHUP reaches us, so the browser kept running and the profile
+        # stayed locked. Treat SIGTERM/SIGHUP like Ctrl+C, and when stdout is
+        # the SSH session's pipe/socket, close once its reader goes away.
+        def _stop(signum, frame):
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, _stop)
+        signal.signal(signal.SIGHUP, _stop)
+        poller = None
+        if _is_pipe_or_socket(sys.stdout):
+            poller = select.poll()
+            poller.register(sys.stdout.fileno(), select.POLLERR | select.POLLHUP)
         try:
             while ctx.browser.is_connected():
-                time.sleep(1)
+                if poller is None:
+                    time.sleep(1)
+                elif poller.poll(1000):
+                    # Session gone: stop writing to the dead pipe.
+                    devnull = os.open(os.devnull, os.O_WRONLY)
+                    os.dup2(devnull, sys.stdout.fileno())
+                    os.dup2(devnull, sys.stderr.fileno())
+                    break
         except KeyboardInterrupt:
-            print("\nClosing debug browser...")
+            try:
+                print("\nClosing debug browser...")
+            except OSError:
+                pass
         finally:
             ctx.close()
+
+
+def _is_pipe_or_socket(stream):
+    """True when the stream is a pipe or socket (a non-TTY SSH session)."""
+    try:
+        mode = os.fstat(stream.fileno()).st_mode
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
 
 
 def main():
