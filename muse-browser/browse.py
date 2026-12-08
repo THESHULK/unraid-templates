@@ -30,6 +30,7 @@ import re
 import select
 import signal
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -45,8 +46,16 @@ try:
 except ImportError:
     _STEALTH = None
 
-# A current desktop Chrome UA; the Playwright default can itself be a tell.
-_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+# Desktop Chrome UA template. The version is filled in from the installed
+# Chromium binary so User-Agent matches Sec-Ch-Ua across image rebuilds.
+_UA_TEMPLATE = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version} Safari/537.36"
+_FALLBACK_CHROME_VERSION = "131.0.0.0"
+_VERSION_RE = re.compile(r"\b(\d+\.\d+\.\d+\.\d+)\b")
+_CACHED_UA = None
+# Use Playwright's full Chromium binary (`channel="chromium"`, i.e. new
+# headless mode) instead of chromium_headless_shell, which leaks
+# `Sec-Ch-Ua: "HeadlessChrome"` and trips bot interstitials (e.g. Amazon).
+_CHANNEL = "chromium"
 _LAUNCH_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"]
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -66,18 +75,41 @@ def _profile_dir(name):
     return path
 
 
+def _user_agent(p):
+    global _CACHED_UA
+    if _CACHED_UA is not None:
+        return _CACHED_UA
+    version = _FALLBACK_CHROME_VERSION
+    try:
+        out = subprocess.check_output(
+            [p.chromium.executable_path, "--version"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        m = _VERSION_RE.search(out)
+        if m:
+            version = m.group(1)
+    except Exception:
+        pass
+    _CACHED_UA = _UA_TEMPLATE.format(version=version)
+    return _CACHED_UA
+
+
 def _open(p, url, wait, timeout, profile=None):
+    ua = _user_agent(p)
     if profile:
         ctx = p.chromium.launch_persistent_context(
             user_data_dir=str(_profile_dir(profile)),
+            channel=_CHANNEL,
             args=_LAUNCH_ARGS,
             viewport={"width": 1280, "height": 900},
-            user_agent=_UA,
+            user_agent=ua,
         )
         handle = ctx
     else:
-        b = p.chromium.launch(args=_LAUNCH_ARGS)
-        ctx = b.new_context(viewport={"width": 1280, "height": 900}, user_agent=_UA)
+        b = p.chromium.launch(channel=_CHANNEL, args=_LAUNCH_ARGS)
+        ctx = b.new_context(viewport={"width": 1280, "height": 900}, user_agent=ua)
         handle = b
 
     if _STEALTH is not None:
@@ -152,12 +184,13 @@ def cmd_debug(args):
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
             user_data_dir=str(pdir),
+            channel=_CHANNEL,
             args=_LAUNCH_ARGS + [
                 f"--remote-debugging-port={port}",
                 "--remote-debugging-address=127.0.0.1",
             ],
             viewport={"width": 1280, "height": 900},
-            user_agent=_UA,
+            user_agent=_user_agent(p),
             headless=True,
         )
         if _STEALTH is not None:
