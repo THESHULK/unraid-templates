@@ -17,7 +17,7 @@ GitHub repository located at https://github.com/BobStrogg/teslacam-browser</Over
   <Category>Tools:</Category>
   <WebUI>http://[IP]:[PORT:8088]/</WebUI>
   <TemplateURL/>
-  <Icon>https://evbite.com/wp-content/uploads/2021/04/Tesla-Dashcam-Saved-Icon.png</Icon>
+  <Icon>https://raw.githubusercontent.com/THESHULK/unraid-templates/main/images/teslacam-browser-icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
